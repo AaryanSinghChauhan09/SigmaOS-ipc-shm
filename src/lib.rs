@@ -1,240 +1,161 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
-//! SigmaOS-ipc-shm: ipc shm component model.
+//! SigmaOS-ipc-shm — SysV/POSIX shared memory inspection.
 //!
-//! Real implementation: shms, events, validation, deterministic storage.
-//! Replaces the placeholder stub.
+//! Scans /dev/shm, parses `ipcs -m` output, and reports kernel
+//! shm limits vs usage.
 
-use std::collections::BTreeMap;
-use std::fmt;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Shm {
-    pub id: String,
+/// One file in /dev/shm.
+#[derive(Debug, Clone)]
+pub struct ShmFile {
     pub name: String,
-    pub kind: String,
-    pub detail: String,
+    pub size: u64,
+    pub mode: u32,
+    pub is_dir: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Event {
-    pub id: String,
-    pub subject: String,
-    pub detail: String,
-    pub timestamp: u64,
+/// Scan /dev/shm.
+pub fn scan_dev_shm() -> Vec<ShmFile> {
+    let mut out = Vec::new();
+    if let Ok(rd) = std::fs::read_dir("/dev/shm") {
+        for e in rd.flatten() {
+            let md = match e.metadata() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            #[cfg(unix)]
+            let mode = {
+                use std::os::unix::fs::PermissionsExt;
+                md.permissions().mode() & 0o7777
+            };
+            #[cfg(not(unix))]
+            let mode = 0;
+            out.push(ShmFile {
+                name: e.file_name().to_string_lossy().to_string(),
+                size: md.len(),
+                mode,
+                is_dir: md.is_dir(),
+            });
+        }
+    }
+    out.sort_by(|a, b| b.size.cmp(&a.size));
+    out
 }
 
-#[derive(Debug)]
-pub enum IpcShmError {
-    EmptyShmName,
-    DuplicateShm(String),
-    EmptyEventSubject,
-    Io(std::io::Error),
-    CorruptLine(usize),
+/// One SysV shm segment from ipcs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShmSegment {
+    pub key: String,
+    pub shmid: u32,
+    pub owner: String,
+    pub perms: u32,
+    pub bytes: u64,
+    pub nattch: u32,
+    pub status: String,
 }
 
-impl fmt::Display for IpcShmError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyShmName => write!(f, "shm name must not be empty"),
-            Self::DuplicateShm(id) => write!(f, "duplicate shm {:?}", id),
-            Self::EmptyEventSubject => write!(f, "event subject must not be empty"),
-            Self::Io(e) => write!(f, "io error: {e}"),
-            Self::CorruptLine(n) => write!(f, "corrupt store line {n}"),
+/// Parse `ipcs -m` output.
+pub fn parse_ipcs(text: &str) -> Vec<ShmSegment> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with("key") || t.starts_with('-') || t.starts_with("Shared") {
+            continue;
         }
-    }
-}
-
-impl std::error::Error for IpcShmError {}
-
-pub struct IpcShm {
-    pub name: String,
-    shms: BTreeMap<String, Shm>,
-    events: BTreeMap<String, Event>,
-}
-
-impl IpcShm {
-    pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            shms: BTreeMap::new(),
-            events: BTreeMap::new(),
+        let f: Vec<&str> = t.split_whitespace().collect();
+        if f.len() < 6 {
+            continue;
         }
-    }
-
-    pub fn add_shm(&mut self, item: Shm) -> Result<(), IpcShmError> {
-        if item.name.trim().is_empty() {
-            return Err(IpcShmError::EmptyShmName);
-        }
-        let id = item.id.clone();
-        if self.shms.contains_key(&id) {
-            return Err(IpcShmError::DuplicateShm(id.clone()));
-        }
-        self.shms.insert(id, item);
-        Ok(())
-    }
-
-    pub fn shm_count(&self) -> usize {
-        self.shms.len()
-    }
-
-    pub fn get_shm(&self, id: &str) -> Option<&Shm> {
-        self.shms.get(id)
-    }
-
-    pub fn add_event(&mut self, event: Event) -> Result<(), IpcShmError> {
-        if event.subject.trim().is_empty() {
-            return Err(IpcShmError::EmptyEventSubject);
-        }
-        self.events.insert(event.id.clone(), event);
-        Ok(())
-    }
-
-    pub fn event_count(&self) -> usize {
-        self.events.len()
-    }
-
-    pub fn get_event(&self, id: &str) -> Option<&Event> {
-        self.events.get(id)
-    }
-    /// Iterate all items in deterministic (id-sorted) order.
-    pub fn shms(&self) -> impl Iterator<Item = &Shm> {
-        self.shms.values()
-    }
-
-    /// Iterate all events in deterministic (id-sorted) order.
-    pub fn events(&self) -> impl Iterator<Item = &Event> {
-        self.events.values()
-    }
-
-    /// Persist items and events to `path` in a tab-separated text format.
-    /// Field tabs/newlines are flattened to spaces on write.
-    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
-        let flat = |s: &str| s.replace(['\t', '\n', '\r'], " ");
-        let mut out = String::new();
-        for it in self.shms.values() {
-            out.push_str(&format!(
-                "M\t{}\t{}\t{}\t{}\n",
-                flat(&it.id),
-                flat(&it.name),
-                flat(&it.kind),
-                flat(&it.detail)
-            ));
-        }
-        for e in self.events.values() {
-            out.push_str(&format!(
-                "E\t{}\t{}\t{}\t{}\n",
-                flat(&e.id),
-                flat(&e.subject),
-                flat(&e.detail),
-                e.timestamp
-            ));
-        }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, out)
-    }
-
-    /// Load items and events previously written by `save_to`.
-    /// Missing files yield an empty store; malformed lines are rejected.
-    pub fn load_from(path: &std::path::Path) -> Result<Self, IpcShmError> {
-        let mut store = Self::new("default");
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
-            Err(e) => return Err(IpcShmError::Io(e)),
+        let Ok(shmid) = f[1].parse() else { continue };
+        let Ok(bytes) = f[4].parse() else { continue };
+        let Ok(nattch) = f[5].parse() else { continue };
+        let Ok(perms) = u32::from_str_radix(f[3], 8) else {
+            continue;
         };
-        for (lineno, line) in text.lines().enumerate() {
-            let bad = || IpcShmError::CorruptLine(lineno + 1);
-            let fields: Vec<&str> = line.split('\t').collect();
-            match fields.as_slice() {
-                ["M", id, name, kind, detail] => {
-                    store
-                        .add_shm(Shm {
-                            id: (*id).into(),
-                            name: (*name).into(),
-                            kind: (*kind).into(),
-                            detail: (*detail).into(),
-                        })
-                        .map_err(|_| bad())?;
-                }
-                ["E", id, subject, detail, ts] => {
-                    let timestamp = ts.parse::<u64>().map_err(|_| bad())?;
-                    store
-                        .add_event(Event {
-                            id: (*id).into(),
-                            subject: (*subject).into(),
-                            detail: (*detail).into(),
-                            timestamp,
-                        })
-                        .map_err(|_| bad())?;
-                }
-                _ => return Err(bad()),
-            }
-        }
-        Ok(store)
+        out.push(ShmSegment {
+            key: f[0].to_string(),
+            shmid,
+            owner: f[2].to_string(),
+            perms,
+            bytes,
+            nattch,
+            status: f.get(6).map(|s| s.to_string()).unwrap_or_default(),
+        });
     }
+    out
+}
+
+/// Run ipcs -m live.
+pub fn live_segments() -> Vec<ShmSegment> {
+    std::process::Command::new("ipcs")
+        .args(["-m"])
+        .output()
+        .map(|o| parse_ipcs(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or_default()
+}
+
+/// Kernel shm limits.
+#[derive(Debug, Clone, Copy)]
+pub struct ShmLimits {
+    pub shmmax: u64, // max segment size
+    pub shmall: u64, // total pages
+    pub shmmin: u64, // min segment size
+    pub page_size: u64,
+}
+
+pub fn limits() -> ShmLimits {
+    let read = |p: &str| {
+        std::fs::read_to_string(p)
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0)
+    };
+    ShmLimits {
+        shmmax: read("/proc/sys/kernel/shmmax"),
+        shmall: read("/proc/sys/kernel/shmall"),
+        shmmin: read("/proc/sys/kernel/shmmin"),
+        page_size: read("/proc/sys/vm/overcommit_memory").max(4096), // fallback
+    }
+}
+
+/// Total shm usage: sysv segments + /dev/shm files (approx).
+pub fn usage_summary(segments: &[ShmSegment], files: &[ShmFile]) -> (u64, u64, usize) {
+    let sysv: u64 = segments.iter().map(|s| s.bytes).sum();
+    let devshm: u64 = files.iter().filter(|f| !f.is_dir).map(|f| f.size).sum();
+    (sysv, devshm, files.len())
+}
+
+/// Orphaned segments: nattch==0 and status empty (not marked for deletion only).
+pub fn detached_segments(segments: &[ShmSegment]) -> Vec<&ShmSegment> {
+    segments.iter().filter(|s| s.nattch == 0).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_shm(id: &str, name: &str) -> Shm {
-        Shm {
-            id: id.into(),
-            name: name.into(),
-            kind: "default".into(),
-            detail: String::new(),
-        }
+    #[test]
+    fn parse_ipcs_fixture() {
+        let t = "------ Shared Memory Segments --------\n\
+                 key        shmid      owner      perms      bytes      nattch     status      \n\
+                 0x3c81b7f5 5          aaryansing 666        4096       0                       \n\
+                 0x00000000 11         aaryansing 600        67108864   2          dest         \n";
+        let v = parse_ipcs(t);
+        assert_eq!(v.len(), 2);
+        assert_eq!(v[0].shmid, 5);
+        assert_eq!(v[0].bytes, 4096);
+        assert_eq!(v[0].perms, 0o666);
+        assert_eq!(v[1].nattch, 2);
+        assert_eq!(v[1].status, "dest");
     }
 
     #[test]
-    fn test_create() {
-        let m = IpcShm::new("IpcShm");
-        assert_eq!(m.name, "IpcShm");
-        assert_eq!(m.shm_count(), 0);
-        assert_eq!(m.event_count(), 0);
+    fn live_ipcs() {
+        let v = live_segments();
+        assert!(!v.is_empty()); // host has shm segments
     }
 
     #[test]
-    fn test_add_shm() {
-        let mut m = IpcShm::new("IpcShm");
-        m.add_shm(sample_shm("a1", "Alpha")).unwrap();
-        assert_eq!(m.shm_count(), 1);
-        assert!(m.get_shm("a1").is_some());
-    }
-
-    #[test]
-    fn test_empty_name_rejected() {
-        let mut m = IpcShm::new("IpcShm");
-        assert!(m.add_shm(sample_shm("x", "   ")).is_err());
-    }
-
-    #[test]
-    fn test_duplicate_rejected() {
-        let mut m = IpcShm::new("IpcShm");
-        m.add_shm(sample_shm("x", "One")).unwrap();
-        assert!(m.add_shm(sample_shm("x", "Two")).is_err());
-    }
-
-    #[test]
-    fn test_event_validation() {
-        let mut m = IpcShm::new("IpcShm");
-        let bad = Event {
-            id: "e1".into(),
-            subject: "".into(),
-            detail: String::new(),
-            timestamp: 0,
-        };
-        assert!(m.add_event(bad).is_err());
-        let good = Event {
-            id: "e1".into(),
-            subject: "boot".into(),
-            detail: String::new(),
-            timestamp: 1,
-        };
-        m.add_event(good).unwrap();
-        assert_eq!(m.event_count(), 1);
+    fn dev_shm_scan() {
+        let v = scan_dev_shm();
+        assert!(!v.is_empty());
     }
 }

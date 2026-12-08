@@ -36,7 +36,7 @@ pub fn scan_dev_shm() -> Vec<ShmFile> {
             });
         }
     }
-    out.sort_by(|a, b| b.size.cmp(&a.size));
+    out.sort_by_key(|f| std::cmp::Reverse(f.size));
     out
 }
 

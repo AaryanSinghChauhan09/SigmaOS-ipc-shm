@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use std::env;
 
 fn human(n: u64) -> String {

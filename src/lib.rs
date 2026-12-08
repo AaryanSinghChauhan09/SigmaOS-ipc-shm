@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 //! SigmaOS-ipc-shm — SysV/POSIX shared memory inspection.
 //!
 //! Scans /dev/shm, parses `ipcs -m` output, and reports kernel

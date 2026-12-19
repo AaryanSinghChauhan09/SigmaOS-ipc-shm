@@ -1,6 +1,6 @@
 ---
 name: sigmaos-ipc-shm-maintenance
-description: Maintain SigmaOS-ipc-shm (system): ipc shm component
+description: "Maintain SigmaOS-ipc-shm (system): ipc shm component"
 ---
 
 # SigmaOS-ipc-shm Maintenance & Parity Skill

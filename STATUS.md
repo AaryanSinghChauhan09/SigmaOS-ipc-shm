@@ -4,7 +4,7 @@
 
 ## 1. Current Working Status
 
-- **Description:** ipc shm component
+- **Description:** SysV/POSIX shared memory inspection
 - **Working State:** **Implemented & Tested**
 - **Component Metadata:** Name `SigmaOS-ipc-shm` · Version `0.1.0` · Kind `kernel_subsystem` · Category `Kernel`
 - **Declared Maturity:** `Implemented` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** No

@@ -3,7 +3,7 @@ name = "SigmaOS-ipc-shm"
 tier = 2
 stability = "beta"
 language = "rust"
-description = "ipc shm component"
+description = "SysV/POSIX shared memory inspection"
 upstream = []
 
 [contract]

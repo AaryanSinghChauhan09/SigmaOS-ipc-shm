@@ -7,7 +7,7 @@ description = "SysV/POSIX shared memory inspection"
 upstream = []
 
 [contract]
-provides = ["component"]
+provides = ["sigmaos-ipc-shm"]
 depends_on = []
 
 [maturity]

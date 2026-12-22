@@ -1,6 +1,6 @@
 # SigmaOS-ipc-shm
 
-- **Description:** ipc shm component
+- **Description:** SysV/POSIX shared memory inspection
 - **Language:** rust · **Maturity:** Implemented
 - **Implementation:** Rust crate — 2 source file(s), ~227 non-empty LOC
 - **Tests:** `tests/` present

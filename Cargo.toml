@@ -3,7 +3,7 @@ name = "SigmaOS-ipc-shm"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS ipc-shm component - kernel_subsystem"
+description = "SysV/POSIX shared memory inspection"
 
 [lib]
 name = "ipc_shm"

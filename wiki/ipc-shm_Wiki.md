@@ -4,7 +4,7 @@ ipc shm component
 
 ## Component contract
 
-- **Provides:** component
+- **Provides:** `sigmaos-ipc-shm`
 - **Maturity:** Implemented
 - **Language:** rust
 

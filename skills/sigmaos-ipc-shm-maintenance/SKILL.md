@@ -20,7 +20,7 @@ Use this skill whenever modifying `SigmaOS-ipc-shm` code, tests, manifests, or d
 | **Language** | rust |
 | **License** | GPL-3.0-or-later |
 | **Tier** | Tier 2 |
-| **Provides** | "component" |
+| **Provides** | "sigmaos-ipc-shm" |
 | **Depends on** | None declared |
 
 ## 2. Current Status
